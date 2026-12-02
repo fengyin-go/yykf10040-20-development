@@ -1,4 +1,9 @@
-"""Durable module records; a write transaction holds its snapshot through validation."""
+"""Durable module records; a write transaction holds its snapshot through validation.
+
+A transaction can span several modules (设备占用、班组登记、交接回执).  All records
+touched inside one transaction are written back together, which is what makes
+"交班" and "接班" atomic when the dispatcher confirms two shifts at once.
+"""
 
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
@@ -31,19 +36,47 @@ class Store:
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
-    def edit(self, module):
+    def transaction(self, *modules):
+        """Open one write transaction covering every module passed in.
+
+        Nested ``edit``/``transaction`` calls inside an already open transaction reuse
+        the outer snapshot instead of starting a second SQLite transaction.
+        """
+        active = self.active.get()
+        if active is not None:
+            db, records = active
+            for module in modules:
+                records.setdefault(module, self.read(db, module))
+            yield records
+            return
+
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module) for module in modules}
+            token = self.active.set((db, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for module, rows in records.items():
+                    # The receipt ledger is internal and may not exist at seed time.
+                    db.execute(
+                        "INSERT INTO modules(name, records) VALUES(?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (module, json.dumps(rows, ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
+
+    @contextmanager
+    def edit(self, module):
+        with self.transaction(module):
+            yield
+
+    def _active_records(self):
+        active = self.active.get()
+        if active is None:
+            return None
+        _, records = active
+        return records
 
     @staticmethod
     def read(db, module):
@@ -58,21 +91,24 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module in records:
+                return records[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 
     def find(self, module, entry_id):
-        return next((row for row in self.rows(module) if row["id"] == entry_id), None)
+        return next((row for row in self.rows(module) if row.get("id") == entry_id), None)
 
     def overview(self):
         with closing(self.connect()) as db:
             modules = []
-            for key, encoded in db.execute(
-                "SELECT name, records FROM modules ORDER BY name"
-            ):
-                rows = json.loads(encoded)
+            for key in sorted(SEED_ROWS):
+                row = db.execute(
+                    "SELECT records FROM modules WHERE name=?", (key,)
+                ).fetchone()
+                rows = json.loads(row[0]) if row else []
                 modules.append(
                     dict(
                         name=key,

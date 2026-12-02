@@ -5,6 +5,7 @@ from app.services.base import BaseModuleService
 from app.services.daily_log import DailyLogService
 from app.services.material_in import MaterialInService
 from app.services.equipment import EquipmentService
+from app.services.equipment_shift import EquipmentOccupancyService, ShiftHandoffService
 from app.services.inspection import InspectionService
 from app.services.safety import SafetyService
 from app.services.worker import WorkerService
@@ -27,6 +28,8 @@ SERVICES: dict[str, BaseModuleService] = {
     "daily_log": DailyLogService(),
     "material_in": MaterialInService(),
     "equipment": EquipmentService(),
+    "device_occupancy": EquipmentOccupancyService(),
+    "shift_handoff": ShiftHandoffService(),
     "inspection": InspectionService(),
     "safety": SafetyService(),
     "worker": WorkerService(),

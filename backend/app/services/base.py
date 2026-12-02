@@ -15,6 +15,8 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    # 通用模块用 `status` 持久化，设备占用/交接回执用业务字段 `状态`。
+    STATUS_FIELD = "status"
 
     def list_entries(
         self,
@@ -36,7 +38,8 @@ class BaseModuleService:
             field = self.LIST_FIELDS[0]
             rows = [row for row in rows if keyword.casefold() in str(row.get(field, "")).casefold()]
         if status:
-            rows = [row for row in rows if row.get("status") == status]
+            field = self.STATUS_FIELD
+            rows = [row for row in rows if row.get(field) == status]
         total = len(rows)
         start = (page - 1) * size
         return rows[start:start + size], total
